@@ -1,11 +1,13 @@
 package com.kreativekoala.fallguard
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -18,6 +20,7 @@ import android.os.Build
 import android.os.CountDownTimer
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,7 +77,12 @@ class FallGuardService : Service(), SensorEventListener {
         accelerometer?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
-        if (FallGuardState.audioPermissionGranted) {
+        // Read the permission directly rather than relying on in-memory state set
+        // by MainActivity: after a START_STICKY restart that state is lost.
+        val audioGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        // Repeated start commands must not open a second AudioRecord.
+        if (audioGranted && audioJob?.isActive != true) {
             startAudioMonitoring()
         }
         return START_STICKY
@@ -110,7 +118,7 @@ class FallGuardService : Service(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    @Suppress("MissingPermission") // caller only starts monitoring after checking FallGuardState.audioPermissionGranted
+    @Suppress("MissingPermission") // caller only starts monitoring after checking RECORD_AUDIO
     private fun startAudioMonitoring() {
         audioJob = serviceScope.launch {
             val sampleRate = 44100
