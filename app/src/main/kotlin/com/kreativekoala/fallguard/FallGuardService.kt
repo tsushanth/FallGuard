@@ -46,6 +46,9 @@ class FallGuardService : Service(), SensorEventListener {
     companion object {
         const val CHANNEL_ID = "fallguard_monitoring"
         const val NOTIFICATION_ID = 1
+        const val ALERT_CHANNEL_ID = "fallguard_alert"
+        const val ALERT_NOTIFICATION_ID = 2
+        const val ACTION_CANCEL_ALERT = "com.kreativekoala.fallguard.action.CANCEL_ALERT"
         private const val LOUD_SOUND_DB_THRESHOLD = 85.0 // sustained shout-level input
         private const val LOUD_SOUND_SUSTAIN_MS = 1200L
 
@@ -64,6 +67,12 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // "I'm OK" from the alert notification: the service is already running in
+        // the foreground, so only cancel — don't re-register sensor/audio listeners.
+        if (intent?.action == ACTION_CANCEL_ALERT) {
+            if (FallGuardState.appState.value == AppState.ALERT_COUNTDOWN) cancelAlertFromActivity()
+            return START_STICKY
+        }
         val notification = buildNotification("Monitoring for falls")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
@@ -87,6 +96,7 @@ class FallGuardService : Service(), SensorEventListener {
         audioJob?.cancel()
         serviceJob.cancel()
         countdownTimer?.cancel()
+        cancelAlertNotification()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -163,6 +173,7 @@ class FallGuardService : Service(), SensorEventListener {
         FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
         FallGuardState.statusText.value = "$reason. Calling emergency contact in 15s unless cancelled."
         updateNotification("$reason — calling soon unless cancelled")
+        showAlertNotification(reason)
 
         countdownTimer = object : CountDownTimer(15_000, 1000) {
             override fun onTick(msLeft: Long) {
@@ -173,6 +184,9 @@ class FallGuardService : Service(), SensorEventListener {
                 FallGuardState.appState.value = AppState.CALLING
                 FallGuardState.statusText.value = "Calling emergency contact"
                 updateNotification("Calling emergency contact")
+                showAlertNotification("Countdown ended — tap Call now if the call didn't start", allowCancel = false)
+                // May be blocked by background-activity-start limits on Android 10+;
+                // the alert notification's "Call now" action is the reliable path.
                 startActivity(
                     Intent(this@FallGuardService, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -188,13 +202,63 @@ class FallGuardService : Service(), SensorEventListener {
         FallGuardState.statusText.value = "Alert cancelled by user. Monitoring resumed."
         detector.reset()
         updateNotification("Monitoring for falls")
+        cancelAlertNotification()
+    }
+
+    /** Called by MainActivity once it has actually placed/opened the emergency call. */
+    fun onEmergencyCallStarted() {
+        countdownTimer?.cancel()
+        FallGuardState.appState.value = AppState.CALLING
+        FallGuardState.statusText.value = "Calling emergency contact"
+        updateNotification("Calling emergency contact")
+        cancelAlertNotification()
     }
 
     private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID, "Fall monitoring", NotificationManager.IMPORTANCE_LOW,
         ).apply { description = "Shows while FallGuard is actively monitoring for falls" }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL_ID, "Fall alerts", NotificationManager.IMPORTANCE_HIGH,
+        ).apply { description = "Countdown after a suspected fall, with I'm OK and Call now actions" }
+        manager.createNotificationChannel(alertChannel)
+    }
+
+    private fun showAlertNotification(text: String, allowCancel: Boolean = true) {
+        val callIntent = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_TRIGGER_CALL, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle("Possible fall detected")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setContentIntent(PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            ))
+        if (allowCancel) {
+            val okIntent = PendingIntent.getService(
+                this, 2,
+                Intent(this, FallGuardService::class.java).setAction(ACTION_CANCEL_ALERT),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "I'm OK", okIntent)
+        }
+        builder.addAction(0, "Call now", callIntent)
+        getSystemService(NotificationManager::class.java).notify(ALERT_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun cancelAlertNotification() {
+        getSystemService(NotificationManager::class.java).cancel(ALERT_NOTIFICATION_ID)
     }
 
     private fun buildNotification(text: String): Notification {

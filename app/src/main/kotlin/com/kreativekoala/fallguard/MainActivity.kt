@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
         startActivity(Intent(action, Uri.parse("tel:$emergencyContact")))
+        // Stops the countdown (if "Call now" was tapped early) so it can't dial a second time.
+        FallGuardService.instance?.onEmergencyCallStarted()
     }
 }
 
