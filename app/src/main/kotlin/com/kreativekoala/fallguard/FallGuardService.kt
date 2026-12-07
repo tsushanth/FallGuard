@@ -156,9 +156,12 @@ class FallGuardService : Service(), SensorEventListener {
         }
     }
 
-    fun simulateFall() = triggerAlert("Simulated fall (demo)")
+    // Test run of the alert flow: same countdown, but never places a call.
+    fun simulateFall() = triggerAlert("Test alert (no call will be made)", dryRun = true)
 
-    private fun triggerAlert(reason: String) {
+    // dryRun is a per-call parameter (not shared state) so a real detection
+    // after a test still goes through to the call.
+    private fun triggerAlert(reason: String, dryRun: Boolean = false) {
         if (FallGuardState.appState.value != AppState.MONITORING) return
         FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
         FallGuardState.statusText.value = "$reason. Calling emergency contact in 15s unless cancelled."
@@ -170,6 +173,13 @@ class FallGuardService : Service(), SensorEventListener {
             }
 
             override fun onFinish() {
+                if (dryRun) {
+                    FallGuardState.appState.value = AppState.MONITORING
+                    FallGuardState.statusText.value =
+                        "Test complete: in a real fall FallGuard would now call your emergency contact. No call was made."
+                    updateNotification("Monitoring for falls")
+                    return
+                }
                 FallGuardState.appState.value = AppState.CALLING
                 FallGuardState.statusText.value = "Calling emergency contact"
                 updateNotification("Calling emergency contact")

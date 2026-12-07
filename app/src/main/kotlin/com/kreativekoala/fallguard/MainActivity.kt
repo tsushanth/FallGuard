@@ -125,7 +125,7 @@ private fun FallGuardScreen(
         if (state == AppState.ALERT_COUNTDOWN) {
             Button(onClick = onCancelAlert) { Text("I'm OK — Cancel") }
         } else {
-            OutlinedButton(onClick = onSimulateFall) { Text("Simulate Fall (demo)") }
+            OutlinedButton(onClick = onSimulateFall) { Text("Test alert (no call)") }
         }
     }
 }
