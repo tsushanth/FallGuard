@@ -14,8 +14,4 @@ enum class AppState { MONITORING, ALERT_COUNTDOWN, CALLING }
 object FallGuardState {
     val appState = MutableStateFlow(AppState.MONITORING)
     val statusText = MutableStateFlow("Monitoring (motion + sound)")
-
-    // Set by the Activity once permissions are granted; the Service reads it
-    // to decide whether audio-based detection is active.
-    var audioPermissionGranted = false
 }
