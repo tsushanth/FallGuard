@@ -10,10 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -25,7 +27,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TRIGGER_CALL = "trigger_call"
     }
 
-    private val emergencyContact = "911" // MVP: hardcoded, replace with a settings screen
+    private val contactStore by lazy { EmergencyContactStore(this) }
 
     // Two permissions gate real functionality: CALL_PHONE (to actually dial,
     // not just open the dialer) and RECORD_AUDIO (for the loud-sound/shout
@@ -51,9 +53,16 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val appState by FallGuardState.appState.collectAsStateWithLifecycle()
                     val statusText by FallGuardState.statusText.collectAsStateWithLifecycle()
+                    var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
+                        activeContact = activeContact,
+                        onSaveContact = { input ->
+                            contactStore.save(input).also { ok ->
+                                if (ok) activeContact = contactStore.activeNumber()
+                            }
+                        },
                         onCancelAlert = { cancelAlert() },
                         onSimulateFall = { simulateFall() },
                     )
@@ -101,7 +110,7 @@ class MainActivity : ComponentActivity() {
         val action = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        startActivity(Intent(action, Uri.parse("tel:$emergencyContact")))
+        startActivity(Intent(action, Uri.parse("tel:${contactStore.activeNumber()}")))
     }
 }
 
@@ -109,9 +118,13 @@ class MainActivity : ComponentActivity() {
 private fun FallGuardScreen(
     state: AppState,
     statusText: String,
+    activeContact: String,
+    onSaveContact: (String) -> Boolean,
     onCancelAlert: () -> Unit,
     onSimulateFall: () -> Unit,
 ) {
+    var contactInput by remember { mutableStateOf(activeContact) }
+    var contactError by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -127,5 +140,21 @@ private fun FallGuardScreen(
         } else {
             OutlinedButton(onClick = onSimulateFall) { Text("Simulate Fall (demo)") }
         }
+
+        Spacer(Modifier.height(32.dp))
+        Text("Alert calls: $activeContact", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = contactInput,
+            onValueChange = { contactInput = it; contactError = false },
+            label = { Text("Emergency contact number") },
+            singleLine = true,
+            isError = contactError,
+            supportingText = if (contactError) {
+                { Text("Enter a valid phone number (digits only, optional leading +)") }
+            } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        )
+        Button(onClick = { contactError = !onSaveContact(contactInput) }) { Text("Save contact") }
     }
 }
