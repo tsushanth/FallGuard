@@ -36,8 +36,10 @@ class MainActivity : ComponentActivity() {
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
             FallGuardState.audioPermissionGranted = granted[Manifest.permission.RECORD_AUDIO] == true
-            startMonitoringService()
+            if (!monitoringPrefs.isPaused()) startMonitoringService()
         }
+
+    private val monitoringPrefs by lazy { MonitoringPrefs(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,9 @@ class MainActivity : ComponentActivity() {
             dialEmergencyContact()
         }
 
+        if (monitoringPrefs.isPaused()) {
+            FallGuardState.statusText.value = MonitoringPrefs.PAUSED_STATUS
+        }
         ensurePermissionsThenStart()
 
         setContent {
@@ -54,10 +59,16 @@ class MainActivity : ComponentActivity() {
                     val appState by FallGuardState.appState.collectAsStateWithLifecycle()
                     val statusText by FallGuardState.statusText.collectAsStateWithLifecycle()
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
+                    var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
                         activeContact = activeContact,
+                        monitoringOn = monitoringOn,
+                        onMonitoringChange = { on ->
+                            setMonitoring(on)
+                            monitoringOn = on
+                        },
                         onSaveContact = { input ->
                             contactStore.save(input).also { ok ->
                                 if (ok) activeContact = contactStore.activeNumber()
@@ -88,7 +99,7 @@ class MainActivity : ComponentActivity() {
         }
         if (missing.isEmpty()) {
             FallGuardState.audioPermissionGranted = true
-            startMonitoringService()
+            if (!monitoringPrefs.isPaused()) startMonitoringService()
         } else {
             requestPermissions.launch(missing.toTypedArray())
         }
@@ -96,6 +107,19 @@ class MainActivity : ComponentActivity() {
 
     private fun startMonitoringService() {
         ContextCompat.startForegroundService(this, Intent(this, FallGuardService::class.java))
+    }
+
+    private fun setMonitoring(on: Boolean) {
+        monitoringPrefs.setPaused(!on)
+        if (on) {
+            FallGuardState.appState.value = AppState.MONITORING
+            FallGuardState.statusText.value = MonitoringPrefs.ACTIVE_STATUS
+            startMonitoringService()
+        } else {
+            // Stopping the foreground service also removes its notification.
+            stopService(Intent(this, FallGuardService::class.java))
+            FallGuardState.statusText.value = MonitoringPrefs.PAUSED_STATUS
+        }
     }
 
     private fun cancelAlert() {
@@ -119,6 +143,8 @@ private fun FallGuardScreen(
     state: AppState,
     statusText: String,
     activeContact: String,
+    monitoringOn: Boolean,
+    onMonitoringChange: (Boolean) -> Unit,
     onSaveContact: (String) -> Boolean,
     onCancelAlert: () -> Unit,
     onSimulateFall: () -> Unit,
@@ -138,7 +164,13 @@ private fun FallGuardScreen(
         if (state == AppState.ALERT_COUNTDOWN) {
             Button(onClick = onCancelAlert) { Text("I'm OK — Cancel") }
         } else {
-            OutlinedButton(onClick = onSimulateFall) { Text("Test alert (no call)") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Fall monitoring on", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = monitoringOn, onCheckedChange = onMonitoringChange)
+            }
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = onSimulateFall, enabled = monitoringOn) { Text("Test alert (no call)") }
         }
 
         Spacer(Modifier.height(32.dp))
