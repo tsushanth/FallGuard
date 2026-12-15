@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// FilterChip is @ExperimentalMaterial3Api in the Material3 version from our Compose BOM.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FallGuardScreen(
     state: AppState,
