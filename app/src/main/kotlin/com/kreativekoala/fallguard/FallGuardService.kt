@@ -200,6 +200,13 @@ class FallGuardService : Service(), SensorEventListener {
         updateNotification("Monitoring for falls")
     }
 
+    // Called by MainActivity right after it hands off the call intent.
+    fun resumeMonitoringAfterCall(callStarted: Boolean) {
+        if (!FallGuardState.resumeMonitoringAfterCall(callStarted)) return
+        detector.reset()
+        updateNotification("Monitoring for falls")
+    }
+
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID, "Fall monitoring", NotificationManager.IMPORTANCE_LOW,

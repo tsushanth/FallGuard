@@ -1,6 +1,7 @@
 package com.kreativekoala.fallguard
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -110,7 +111,15 @@ class MainActivity : ComponentActivity() {
         val action = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        startActivity(Intent(action, Uri.parse("tel:${contactStore.activeNumber()}")))
+        val callStarted = try {
+            startActivity(Intent(action, Uri.parse("tel:${contactStore.activeNumber()}")))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+        FallGuardService.instance?.resumeMonitoringAfterCall(callStarted)
     }
 }
 
