@@ -71,6 +71,15 @@ class FallGuardService : Service(), SensorEventListener {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        // Respect the user's pause even if the system restarts this sticky
+        // service. startForeground() is called first so a pending
+        // startForegroundService() request is still satisfied; stopSelf()
+        // then removes the notification.
+        if (MonitoringPrefs(this).isPaused()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         accelerometer?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
