@@ -106,7 +106,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMonitoringService() {
-        ContextCompat.startForegroundService(this, Intent(this, FallGuardService::class.java))
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, FallGuardService::class.java))
+        } catch (t: Exception) {
+            // e.g. ForegroundServiceStartNotAllowedException / SecurityException: falls are not being watched.
+            FailureReporter.failure("Start monitoring", t)
+            FallGuardState.statusText.value = "Could not start fall monitoring. Reopen FallGuard to try again."
+        }
     }
 
     private fun setMonitoring(on: Boolean) {
@@ -134,7 +140,32 @@ class MainActivity : ComponentActivity() {
         val action = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        startActivity(Intent(action, Uri.parse("tel:${contactStore.activeNumber()}")))
+        val uri = Uri.parse("tel:${contactStore.activeNumber()}")
+        try {
+            startActivity(Intent(action, uri))
+        } catch (t: Exception) {
+            // The exception text can contain the Intent (and so the contact's number): send the type only.
+            FailureReporter.failure(
+                "Emergency call",
+                message = FailureText.of("Emergency call could not start", t),
+                context = mapOf("action" to if (action == Intent.ACTION_CALL) "call" else "dial"),
+            )
+            if (action == Intent.ACTION_CALL) {
+                // Fall back to opening the dialer with the number filled in.
+                try {
+                    startActivity(Intent(Intent.ACTION_DIAL, uri))
+                } catch (t2: Exception) {
+                    FailureReporter.failure(
+                        "Emergency call",
+                        message = FailureText.of("Dialer fallback could not start", t2),
+                        context = mapOf("action" to "dial"),
+                    )
+                    FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
+                }
+            } else {
+                FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
+            }
+        }
     }
 }
 

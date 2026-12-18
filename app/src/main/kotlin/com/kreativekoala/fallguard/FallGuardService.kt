@@ -65,10 +65,18 @@ class FallGuardService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification("Monitoring for falls")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (t: Exception) {
+            // Monitoring cannot run without the foreground service: report it and tell the user.
+            FailureReporter.failure("Start monitoring service", t)
+            FallGuardState.statusText.value = "Could not start fall monitoring. Reopen FallGuard to try again."
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         // Respect the user's pause even if the system restarts this sticky
@@ -80,8 +88,11 @@ class FallGuardService : Service(), SensorEventListener {
             return START_NOT_STICKY
         }
 
-        accelerometer?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        val sensor = accelerometer
+        if (sensor == null) {
+            FailureReporter.failure("Motion sensor", message = "No accelerometer on this device")
+        } else if (!sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) {
+            FailureReporter.failure("Motion sensor", message = "Accelerometer listener registration failed")
         }
         if (FallGuardState.audioPermissionGranted) {
             startAudioMonitoring()
@@ -126,16 +137,35 @@ class FallGuardService : Service(), SensorEventListener {
             val minBufSize = AudioRecord.getMinBufferSize(
                 sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
             )
-            if (minBufSize <= 0) return@launch
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC, sampleRate,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufSize,
-            )
+            if (minBufSize <= 0) {
+                FailureReporter.failure("Sound monitoring", message = "AudioRecord min buffer size error: $minBufSize")
+                return@launch
+            }
+            val recorder = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC, sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufSize,
+                )
+            } catch (t: Exception) {
+                FailureReporter.failure("Sound monitoring", t)
+                return@launch
+            }
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                // Previously startRecording() threw here and stop() in finally threw again, crashing the app.
+                FailureReporter.failure("Sound monitoring", message = "AudioRecord not initialized")
+                recorder.release()
+                return@launch
+            }
             val buffer = ShortArray(minBufSize)
             var loudSince = 0L
 
             try {
-                recorder.startRecording()
+                try {
+                    recorder.startRecording()
+                } catch (t: Exception) {
+                    FailureReporter.failure("Sound monitoring", t)
+                    return@launch
+                }
                 while (serviceJob.isActive) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
@@ -159,7 +189,7 @@ class FallGuardService : Service(), SensorEventListener {
                     }
                 }
             } finally {
-                recorder.stop()
+                try { recorder.stop() } catch (_: IllegalStateException) {}
                 recorder.release()
             }
         }
