@@ -1,7 +1,6 @@
 package com.kreativekoala.fallguard
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -37,8 +36,10 @@ class MainActivity : ComponentActivity() {
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
             FallGuardState.audioPermissionGranted = granted[Manifest.permission.RECORD_AUDIO] == true
-            startMonitoringService()
+            if (!monitoringPrefs.isPaused()) startMonitoringService()
         }
+
+    private val monitoringPrefs by lazy { MonitoringPrefs(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +48,9 @@ class MainActivity : ComponentActivity() {
             dialEmergencyContact()
         }
 
+        if (monitoringPrefs.isPaused()) {
+            FallGuardState.statusText.value = MonitoringPrefs.PAUSED_STATUS
+        }
         ensurePermissionsThenStart()
 
         setContent {
@@ -55,10 +59,16 @@ class MainActivity : ComponentActivity() {
                     val appState by FallGuardState.appState.collectAsStateWithLifecycle()
                     val statusText by FallGuardState.statusText.collectAsStateWithLifecycle()
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
+                    var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
                         activeContact = activeContact,
+                        monitoringOn = monitoringOn,
+                        onMonitoringChange = { on ->
+                            setMonitoring(on)
+                            monitoringOn = on
+                        },
                         onSaveContact = { input ->
                             contactStore.save(input).also { ok ->
                                 if (ok) activeContact = contactStore.activeNumber()
@@ -89,14 +99,33 @@ class MainActivity : ComponentActivity() {
         }
         if (missing.isEmpty()) {
             FallGuardState.audioPermissionGranted = true
-            startMonitoringService()
+            if (!monitoringPrefs.isPaused()) startMonitoringService()
         } else {
             requestPermissions.launch(missing.toTypedArray())
         }
     }
 
     private fun startMonitoringService() {
-        ContextCompat.startForegroundService(this, Intent(this, FallGuardService::class.java))
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, FallGuardService::class.java))
+        } catch (t: Exception) {
+            // e.g. ForegroundServiceStartNotAllowedException / SecurityException: falls are not being watched.
+            FailureReporter.failure("Start monitoring", t)
+            FallGuardState.statusText.value = "Could not start fall monitoring. Reopen FallGuard to try again."
+        }
+    }
+
+    private fun setMonitoring(on: Boolean) {
+        monitoringPrefs.setPaused(!on)
+        if (on) {
+            FallGuardState.appState.value = AppState.MONITORING
+            FallGuardState.statusText.value = MonitoringPrefs.ACTIVE_STATUS
+            startMonitoringService()
+        } else {
+            // Stopping the foreground service also removes its notification.
+            stopService(Intent(this, FallGuardService::class.java))
+            FallGuardState.statusText.value = MonitoringPrefs.PAUSED_STATUS
+        }
     }
 
     private fun cancelAlert() {
@@ -111,13 +140,34 @@ class MainActivity : ComponentActivity() {
         val action = if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        val callStarted = try {
-            startActivity(Intent(action, Uri.parse("tel:${contactStore.activeNumber()}")))
-            true
-        } catch (e: ActivityNotFoundException) {
-            false
-        } catch (e: SecurityException) {
-            false
+        val uri = Uri.parse("tel:${contactStore.activeNumber()}")
+        var callStarted = true
+        try {
+            startActivity(Intent(action, uri))
+        } catch (t: Exception) {
+            // The exception text can contain the Intent (and so the contact's number): send the type only.
+            FailureReporter.failure(
+                "Emergency call",
+                message = FailureText.of("Emergency call could not start", t),
+                context = mapOf("action" to if (action == Intent.ACTION_CALL) "call" else "dial"),
+            )
+            if (action == Intent.ACTION_CALL) {
+                // Fall back to opening the dialer with the number filled in.
+                try {
+                    startActivity(Intent(Intent.ACTION_DIAL, uri))
+                } catch (t2: Exception) {
+                    FailureReporter.failure(
+                        "Emergency call",
+                        message = FailureText.of("Dialer fallback could not start", t2),
+                        context = mapOf("action" to "dial"),
+                    )
+                    callStarted = false
+                    FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
+                }
+            } else {
+                callStarted = false
+                FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
+            }
         }
         FallGuardService.instance?.resumeMonitoringAfterCall(callStarted)
     }
@@ -128,6 +178,8 @@ private fun FallGuardScreen(
     state: AppState,
     statusText: String,
     activeContact: String,
+    monitoringOn: Boolean,
+    onMonitoringChange: (Boolean) -> Unit,
     onSaveContact: (String) -> Boolean,
     onCancelAlert: () -> Unit,
     onSimulateFall: () -> Unit,
@@ -147,7 +199,13 @@ private fun FallGuardScreen(
         if (state == AppState.ALERT_COUNTDOWN) {
             Button(onClick = onCancelAlert) { Text("I'm OK — Cancel") }
         } else {
-            OutlinedButton(onClick = onSimulateFall) { Text("Test alert (no call)") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Fall monitoring on", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = monitoringOn, onCheckedChange = onMonitoringChange)
+            }
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = onSimulateFall, enabled = monitoringOn) { Text("Test alert (no call)") }
         }
 
         Spacer(Modifier.height(32.dp))
