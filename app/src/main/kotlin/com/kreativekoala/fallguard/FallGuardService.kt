@@ -202,11 +202,13 @@ class FallGuardService : Service(), SensorEventListener {
     // after a test still goes through to the call.
     private fun triggerAlert(reason: String, dryRun: Boolean = false) {
         if (FallGuardState.appState.value != AppState.MONITORING) return
+        // Read at alert time so a newly saved length applies without a restart.
+        val seconds = CountdownStore(this).seconds()
         FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
-        FallGuardState.statusText.value = "$reason. Calling emergency contact in 15s unless cancelled."
+        FallGuardState.statusText.value = "$reason. Calling emergency contact in ${seconds}s unless cancelled."
         updateNotification("$reason — calling soon unless cancelled")
 
-        countdownTimer = object : CountDownTimer(15_000, 1000) {
+        countdownTimer = object : CountDownTimer(seconds * 1000L, 1000) {
             override fun onTick(msLeft: Long) {
                 FallGuardState.statusText.value = "$reason. Calling in ${msLeft / 1000}s — tap Cancel if you're OK"
             }

@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val contactStore by lazy { EmergencyContactStore(this) }
+    private val countdownStore by lazy { CountdownStore(this) }
 
     // Two permissions gate real functionality: CALL_PHONE (to actually dial,
     // not just open the dialer) and RECORD_AUDIO (for the loud-sound/shout
@@ -59,11 +60,16 @@ class MainActivity : ComponentActivity() {
                     val appState by FallGuardState.appState.collectAsStateWithLifecycle()
                     val statusText by FallGuardState.statusText.collectAsStateWithLifecycle()
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
+                    var countdownSeconds by remember { mutableStateOf(countdownStore.seconds()) }
                     var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
                         activeContact = activeContact,
+                        countdownSeconds = countdownSeconds,
+                        onSelectCountdown = { s ->
+                            if (countdownStore.save(s)) countdownSeconds = countdownStore.seconds()
+                        },
                         monitoringOn = monitoringOn,
                         onMonitoringChange = { on ->
                             setMonitoring(on)
@@ -169,11 +175,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// FilterChip is @ExperimentalMaterial3Api in the Material3 version from our Compose BOM.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FallGuardScreen(
     state: AppState,
     statusText: String,
     activeContact: String,
+    countdownSeconds: Int,
+    onSelectCountdown: (Int) -> Unit,
     monitoringOn: Boolean,
     onMonitoringChange: (Boolean) -> Unit,
     onSaveContact: (String) -> Boolean,
@@ -219,5 +229,22 @@ private fun FallGuardScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         )
         Button(onClick = { contactError = !onSaveContact(contactInput) }) { Text("Save contact") }
+
+        Spacer(Modifier.height(24.dp))
+        Text("Time to cancel before calling", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CountdownStore.OPTIONS.forEach { s ->
+                FilterChip(
+                    selected = s == countdownSeconds,
+                    onClick = { onSelectCountdown(s) },
+                    label = { Text("${s}s") },
+                )
+            }
+        }
+        Text(
+            "A longer delay gives you more time to cancel, but slows help in a real fall.",
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }
