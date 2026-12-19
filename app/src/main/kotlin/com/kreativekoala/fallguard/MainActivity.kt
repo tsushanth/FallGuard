@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +22,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kreativekoala.whatsnew.WhatsNew
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -62,6 +66,20 @@ class MainActivity : ComponentActivity() {
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
                     var countdownSeconds by remember { mutableStateOf(countdownStore.seconds()) }
                     var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
+                    // Update/what's-new card: only while idle (MONITORING). Never during a fall alert countdown or a call;
+                    // the card loads async, so while an alert is active keep removing it in case it landed late.
+                    LaunchedEffect(appState) {
+                        if (appState == AppState.MONITORING) {
+                            delay(1500)
+                            WhatsNew.maybeShow(this@MainActivity)
+                        } else {
+                            while (true) {
+                                findViewById<ViewGroup>(android.R.id.content)
+                                    ?.let { root -> root.findViewWithTag<View>("kk_whatsnew_card")?.let(root::removeView) }
+                                delay(250)
+                            }
+                        }
+                    }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
