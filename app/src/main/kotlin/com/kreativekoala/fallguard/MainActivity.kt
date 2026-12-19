@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kreativekoala.enjoy.Enjoy
 import com.kreativekoala.whatsnew.WhatsNew
 import kotlinx.coroutines.delay
 
@@ -75,8 +76,17 @@ class MainActivity : ComponentActivity() {
                         if (appState == AppState.MONITORING) {
                             delay(1500)
                             WhatsNew.maybeShow(this@MainActivity)
+                            // "Enjoying FallGuard?": same idle moment, a little later. Never in a session where the
+                            // WhatsNew card showed (the module checks), never during an alert or call.
+                            if (monitoringPrefs.isPaused()) return@LaunchedEffect
+                            EnjoyPrompt.recordMonitoringDay(this@MainActivity)
+                            delay(EnjoyPrompt.SHOW_DELAY_MS)
+                            if (FallGuardState.appState.value == AppState.MONITORING) {
+                                Enjoy.maybeShow(this@MainActivity, EnjoyPrompt.PLACEMENT_HOME)
+                            }
                         } else {
                             WhatsNew.dismiss(this@MainActivity)
+                            Enjoy.dismiss(this@MainActivity)
                         }
                     }
                     FallGuardScreen(
