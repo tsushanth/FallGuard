@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kreativekoala.whatsnew.WhatsNew
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -54,6 +56,11 @@ class MainActivity : ComponentActivity() {
         }
         ensurePermissionsThenStart()
 
+        // maybeShow loads async, so a card can land after an alert has started: drop it as soon as it appears.
+        WhatsNew.setEventListener { name, _ ->
+            if (name == "whatsnew_shown" && FallGuardState.appState.value != AppState.MONITORING) WhatsNew.dismiss(this)
+        }
+
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -62,6 +69,16 @@ class MainActivity : ComponentActivity() {
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
                     var countdownSeconds by remember { mutableStateOf(countdownStore.seconds()) }
                     var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
+                    // Update/what's-new card: only while idle (MONITORING). Never during a fall alert countdown or a call:
+                    // the moment an alert starts, any showing card is removed (a late one is caught by the listener in onCreate).
+                    LaunchedEffect(appState) {
+                        if (appState == AppState.MONITORING) {
+                            delay(1500)
+                            WhatsNew.maybeShow(this@MainActivity)
+                        } else {
+                            WhatsNew.dismiss(this@MainActivity)
+                        }
+                    }
                     FallGuardScreen(
                         state = appState,
                         statusText = statusText,
@@ -93,6 +110,11 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_TRIGGER_CALL, false)) {
             dialEmergencyContact()
         }
+    }
+
+    override fun onDestroy() {
+        WhatsNew.setEventListener(null)
+        super.onDestroy()
     }
 
     private fun ensurePermissionsThenStart() {
