@@ -6,8 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +56,11 @@ class MainActivity : ComponentActivity() {
         }
         ensurePermissionsThenStart()
 
+        // maybeShow loads async, so a card can land after an alert has started: drop it as soon as it appears.
+        WhatsNew.setEventListener { name, _ ->
+            if (name == "whatsnew_shown" && FallGuardState.appState.value != AppState.MONITORING) WhatsNew.dismiss(this)
+        }
+
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -66,18 +69,14 @@ class MainActivity : ComponentActivity() {
                     var activeContact by remember { mutableStateOf(contactStore.activeNumber()) }
                     var countdownSeconds by remember { mutableStateOf(countdownStore.seconds()) }
                     var monitoringOn by remember { mutableStateOf(!monitoringPrefs.isPaused()) }
-                    // Update/what's-new card: only while idle (MONITORING). Never during a fall alert countdown or a call;
-                    // the card loads async, so while an alert is active keep removing it in case it landed late.
+                    // Update/what's-new card: only while idle (MONITORING). Never during a fall alert countdown or a call:
+                    // the moment an alert starts, any showing card is removed (a late one is caught by the listener in onCreate).
                     LaunchedEffect(appState) {
                         if (appState == AppState.MONITORING) {
                             delay(1500)
                             WhatsNew.maybeShow(this@MainActivity)
                         } else {
-                            while (true) {
-                                findViewById<ViewGroup>(android.R.id.content)
-                                    ?.let { root -> root.findViewWithTag<View>("kk_whatsnew_card")?.let(root::removeView) }
-                                delay(250)
-                            }
+                            WhatsNew.dismiss(this@MainActivity)
                         }
                     }
                     FallGuardScreen(
@@ -111,6 +110,11 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_TRIGGER_CALL, false)) {
             dialEmergencyContact()
         }
+    }
+
+    override fun onDestroy() {
+        WhatsNew.setEventListener(null)
+        super.onDestroy()
     }
 
     private fun ensurePermissionsThenStart() {
