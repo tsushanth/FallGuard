@@ -10,6 +10,6 @@ class FallGuardApplication : Application() {
         FailureReporter.init(this, "fallguard", "afr_ddc666064ef9b96b0dba72e8e3fbf2b1", BuildConfig.VERSION_NAME)
         com.kreativekoala.whatsnew.WhatsNew.init(this)
         // "Enjoying FallGuard?" (RatingKit-Android :enjoy): EmailSink, nothing is sent unless the person emails it. See EnjoyPrompt.
-        com.kreativekoala.enjoy.Enjoy.init(this, com.kreativekoala.enjoy.Enjoy.Config(appName = "FallGuard", sink = com.kreativekoala.enjoy.EmailSink(EnjoyPrompt.SUPPORT_EMAIL)))
+        com.kreativekoala.enjoy.Enjoy.init(this, com.kreativekoala.enjoy.Enjoy.Config(appName = "FallGuard", sink = com.kreativekoala.enjoy.EmailSink(EnjoyPrompt.SUPPORT_EMAIL), replyEmail = EnjoyPrompt.SUPPORT_EMAIL))
     }
 }
