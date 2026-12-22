@@ -18,4 +18,20 @@ object FallGuardState {
     // Set by the Activity once permissions are granted; the Service reads it
     // to decide whether audio-based detection is active.
     var audioPermissionGranted = false
+
+    /**
+     * Moves CALLING back to MONITORING once the call intent has been handed
+     * off, so a later fall can trigger a new alert. No-op (returns false) in
+     * any other state, so it never clobbers a fresh countdown.
+     */
+    fun resumeMonitoringAfterCall(callStarted: Boolean): Boolean {
+        if (appState.value != AppState.CALLING) return false
+        appState.value = AppState.MONITORING
+        statusText.value = if (callStarted) {
+            "Emergency call started. Monitoring resumed."
+        } else {
+            "Could not start the emergency call. Monitoring resumed."
+        }
+        return true
+    }
 }

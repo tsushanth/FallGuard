@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
             == PackageManager.PERMISSION_GRANTED
         ) Intent.ACTION_CALL else Intent.ACTION_DIAL
         val uri = Uri.parse("tel:${contactStore.activeNumber()}")
+        var callStarted = true
         try {
             startActivity(Intent(action, uri))
         } catch (t: Exception) {
@@ -198,12 +199,15 @@ class MainActivity : ComponentActivity() {
                         message = FailureText.of("Dialer fallback could not start", t2),
                         context = mapOf("action" to "dial"),
                     )
+                    callStarted = false
                     FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
                 }
             } else {
+                callStarted = false
                 FallGuardState.statusText.value = "Could not place the emergency call. Call your contact yourself."
             }
         }
+        FallGuardService.instance?.resumeMonitoringAfterCall(callStarted)
     }
 }
 
