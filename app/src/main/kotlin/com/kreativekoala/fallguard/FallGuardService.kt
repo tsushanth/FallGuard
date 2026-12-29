@@ -91,8 +91,11 @@ class FallGuardService : Service(), SensorEventListener {
         val sensor = accelerometer
         if (sensor == null) {
             FailureReporter.failure("Motion sensor", message = "No accelerometer on this device")
+            // The screen said "Monitoring (motion + sound)" while motion could never fire: say what is really on.
+            FallGuardState.statusText.value = "This phone has no motion sensor, so falls can't be detected by movement. Only loud-sound detection is on."
         } else if (!sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) {
             FailureReporter.failure("Motion sensor", message = "Accelerometer listener registration failed")
+            FallGuardState.statusText.value = "Couldn't start motion detection. Turn monitoring off and on to try again."
         }
         if (FallGuardState.audioPermissionGranted) {
             startAudioMonitoring()
