@@ -167,11 +167,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelAlert() {
-        FallGuardService.instance?.cancelAlertFromActivity()
+        val service = FallGuardService.instance
+        if (service != null) {
+            service.cancelAlertFromActivity()
+            return
+        }
+        // The service is gone (killed by the system), so no countdown is running and no call will be made. The Cancel button
+        // used to do nothing here and stay on screen for good: clear the alert and restart monitoring.
+        FailureReporter.failure("Cancel alert", message = "service not running during alert")
+        FallGuardState.appState.value = AppState.MONITORING
+        FallGuardState.statusText.value = TapGuards.CANCELLED_WITHOUT_SERVICE
+        if (!monitoringPrefs.isPaused()) startMonitoringService()
     }
 
     private fun simulateFall() {
-        FallGuardService.instance?.simulateFall()
+        val service = FallGuardService.instance
+        val problem = TapGuards.testAlertProblem(service != null, FallGuardState.appState.value)
+        if (problem != null || service == null) {
+            // Tapping Test used to do nothing when the service was not running or an alert was already on.
+            FallGuardState.statusText.value = problem ?: TapGuards.TEST_NEEDS_MONITORING
+            return
+        }
+        service.simulateFall()
     }
 
     private fun dialEmergencyContact() {
