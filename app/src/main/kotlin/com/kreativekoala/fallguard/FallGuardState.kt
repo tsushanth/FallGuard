@@ -24,17 +24,33 @@ object FallGuardState {
     var lastEmergencyCallAt = 0L
 
     /**
+     * Claims the CALLING state for a call the person confirmed themselves, so
+     * [resumeMonitoringAfterCall] then records it like an alert's call. Returns
+     * false during a countdown, which has its own call and Cancel button.
+     * Atomic because the sound detector can start an alert from another thread.
+     */
+    fun beginManualCall(): Boolean =
+        appState.value == AppState.CALLING || appState.compareAndSet(AppState.MONITORING, AppState.CALLING)
+
+    /**
      * Moves CALLING back to MONITORING once the call intent has been handed
      * off, so a later fall can trigger a new alert. No-op (returns false) in
      * any other state, so it never clobbers a fresh countdown. It runs only
      * after the call was started (or failed to start), so it never stops,
      * delays or cancels the call itself.
      */
-    fun resumeMonitoringAfterCall(callStarted: Boolean, now: Long = System.currentTimeMillis()): Boolean {
+    fun resumeMonitoringAfterCall(
+        callStarted: Boolean,
+        now: Long = System.currentTimeMillis(),
+        monitoringPaused: Boolean = false,
+    ): Boolean {
         if (appState.value != AppState.CALLING) return false
         if (callStarted) lastEmergencyCallAt = now
         appState.value = AppState.MONITORING
-        statusText.value = if (callStarted) CALL_STARTED_STATUS else CALL_FAILED_STATUS
+        statusText.value = when {
+            monitoringPaused -> if (callStarted) CALL_STARTED_PAUSED_STATUS else CALL_FAILED_PAUSED_STATUS
+            else -> if (callStarted) CALL_STARTED_STATUS else CALL_FAILED_STATUS
+        }
         return true
     }
 
@@ -52,4 +68,7 @@ object FallGuardState {
     const val EMERGENCY_CALL_HOLD_MS = 30 * 60 * 1000L
     const val CALL_STARTED_STATUS = "Emergency call started. Monitoring resumed."
     const val CALL_FAILED_STATUS = "Could not place the emergency call. Call your contact yourself. Monitoring resumed."
+    const val CALL_STARTED_PAUSED_STATUS = "Emergency call started. Fall monitoring is still paused."
+    const val CALL_FAILED_PAUSED_STATUS =
+        "Could not place the emergency call. Call your contact yourself. Fall monitoring is still paused."
 }
