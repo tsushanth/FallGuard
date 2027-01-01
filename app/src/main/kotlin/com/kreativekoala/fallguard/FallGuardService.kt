@@ -43,6 +43,10 @@ class FallGuardService : Service(), SensorEventListener {
     private val serviceJob = Job()
     private val serviceScope = CoroutineScope(Dispatchers.Default + serviceJob)
     private var audioJob: Job? = null
+    private var motionRegistered = false
+
+    @Volatile // alerts can start on the audio thread
+    private var notificationText = StartDecisions.MONITORING_NOTIFICATION
 
     companion object {
         const val CHANNEL_ID = "fallguard_monitoring"
@@ -65,7 +69,9 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = buildNotification("Monitoring for falls")
+        val notification = buildNotification(
+            StartDecisions.notificationText(FallGuardState.appState.value, notificationText),
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
@@ -94,11 +100,17 @@ class FallGuardService : Service(), SensorEventListener {
             FailureReporter.failure("Motion sensor", message = "No accelerometer on this device")
             // The screen said "Monitoring (motion + sound)" while motion could never fire: say what is really on.
             FallGuardState.statusText.value = "This phone has no motion sensor, so falls can't be detected by movement. Only loud-sound detection is on."
-        } else if (!sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) {
-            FailureReporter.failure("Motion sensor", message = "Accelerometer listener registration failed")
-            FallGuardState.statusText.value = "Couldn't start motion detection. Turn monitoring off and on to try again."
+        } else if (StartDecisions.shouldRegisterMotion(motionRegistered)) {
+            motionRegistered = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            if (motionRegistered) {
+                FallGuardState.statusText.value =
+                    StartDecisions.statusAfterMotionStarted(FallGuardState.statusText.value)
+            } else {
+                FailureReporter.failure("Motion sensor", message = "Accelerometer listener registration failed")
+                FallGuardState.statusText.value = StartDecisions.MOTION_FAILED_STATUS
+            }
         }
-        if (FallGuardState.audioPermissionGranted) {
+        if (StartDecisions.shouldStartAudio(FallGuardState.audioPermissionGranted, audioJob?.isActive == true)) {
             startAudioMonitoring()
         }
         return START_STICKY
@@ -108,6 +120,7 @@ class FallGuardService : Service(), SensorEventListener {
         super.onDestroy()
         instance = null
         sensorManager.unregisterListener(this)
+        motionRegistered = false
         audioJob?.cancel()
         serviceJob.cancel()
         countdownTimer?.cancel()
@@ -224,7 +237,7 @@ class FallGuardService : Service(), SensorEventListener {
                     FallGuardState.appState.value = AppState.MONITORING
                     FallGuardState.statusText.value =
                         "Test complete: in a real fall FallGuard would now call your emergency contact. No call was made."
-                    updateNotification("Monitoring for falls")
+                    updateNotification(StartDecisions.MONITORING_NOTIFICATION)
                     return
                 }
                 FallGuardState.appState.value = AppState.CALLING
@@ -244,14 +257,14 @@ class FallGuardService : Service(), SensorEventListener {
         FallGuardState.appState.value = AppState.MONITORING
         FallGuardState.statusText.value = "Alert cancelled by user. Monitoring resumed."
         detector.reset()
-        updateNotification("Monitoring for falls")
+        updateNotification(StartDecisions.MONITORING_NOTIFICATION)
     }
 
     // Called by MainActivity right after it hands off the call intent.
     fun resumeMonitoringAfterCall(callStarted: Boolean) {
         if (!FallGuardState.resumeMonitoringAfterCall(callStarted)) return
         detector.reset()
-        updateNotification("Monitoring for falls")
+        updateNotification(StartDecisions.MONITORING_NOTIFICATION)
     }
 
     private fun isInCall(): Boolean = try {
@@ -283,6 +296,7 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun updateNotification(text: String) {
+        notificationText = text
         val notification = buildNotification(text)
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
     }
