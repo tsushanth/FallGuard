@@ -50,9 +50,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (intent.getBooleanExtra(EXTRA_TRIGGER_CALL, false)) {
-            dialEmergencyContact()
-        }
+        // Only a fresh launch may dial. On a rotation or other recreation (savedInstanceState != null)
+        // the same intent comes back with the extra still set, and dialing again would place a second call.
+        if (savedInstanceState == null) consumeTriggerCall(intent)
 
         if (monitoringPrefs.isPaused()) {
             FallGuardState.statusText.value = MonitoringPrefs.PAUSED_STATUS
@@ -120,9 +120,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_TRIGGER_CALL, false)) {
-            dialEmergencyContact()
-        }
+        consumeTriggerCall(intent)
+        // Keep getIntent() current, with the extra already removed, so nothing reads the old call request later.
+        setIntent(intent)
+    }
+
+    /**
+     * Dials once per call request: removes [EXTRA_TRIGGER_CALL] from [intent] before dialing, so a later
+     * read of the same intent (recreation, onResume, etc.) cannot place the call again. An intent relaunched
+     * from Recents still carries the extra from the original alert: that is the person reopening the app,
+     * not a new alert, so it never dials.
+     */
+    private fun consumeTriggerCall(intent: Intent?) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_TRIGGER_CALL, false)) return
+        intent.removeExtra(EXTRA_TRIGGER_CALL)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        dialEmergencyContact()
     }
 
     override fun onDestroy() {
