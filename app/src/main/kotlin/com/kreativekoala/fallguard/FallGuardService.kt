@@ -12,6 +12,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -205,6 +206,8 @@ class FallGuardService : Service(), SensorEventListener {
     // after a test still goes through to the call.
     private fun triggerAlert(reason: String, dryRun: Boolean = false) {
         if (FallGuardState.appState.value != AppState.MONITORING) return
+        // Still on the emergency call FallGuard just placed: do not start a countdown that would call again over it.
+        if (!dryRun && FallGuardState.holdAlertForEmergencyCall(isInCall(), System.currentTimeMillis())) return
         // Read at alert time so a newly saved length applies without a restart.
         val seconds = CountdownStore(this).seconds()
         FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
@@ -242,6 +245,20 @@ class FallGuardService : Service(), SensorEventListener {
         FallGuardState.statusText.value = "Alert cancelled by user. Monitoring resumed."
         detector.reset()
         updateNotification("Monitoring for falls")
+    }
+
+    // Called by MainActivity right after it hands off the call intent.
+    fun resumeMonitoringAfterCall(callStarted: Boolean) {
+        if (!FallGuardState.resumeMonitoringAfterCall(callStarted)) return
+        detector.reset()
+        updateNotification("Monitoring for falls")
+    }
+
+    private fun isInCall(): Boolean = try {
+        val mode = (getSystemService(AUDIO_SERVICE) as AudioManager).mode
+        mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+    } catch (t: Exception) {
+        false
     }
 
     private fun createNotificationChannel() {
