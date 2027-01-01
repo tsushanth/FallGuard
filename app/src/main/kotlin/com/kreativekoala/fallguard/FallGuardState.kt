@@ -18,4 +18,38 @@ object FallGuardState {
     // Set by the Activity once permissions are granted; the Service reads it
     // to decide whether audio-based detection is active.
     var audioPermissionGranted = false
+
+    /** When FallGuard last handed off a real emergency call (ms), 0 when it has not. */
+    @Volatile
+    var lastEmergencyCallAt = 0L
+
+    /**
+     * Moves CALLING back to MONITORING once the call intent has been handed
+     * off, so a later fall can trigger a new alert. No-op (returns false) in
+     * any other state, so it never clobbers a fresh countdown. It runs only
+     * after the call was started (or failed to start), so it never stops,
+     * delays or cancels the call itself.
+     */
+    fun resumeMonitoringAfterCall(callStarted: Boolean, now: Long = System.currentTimeMillis()): Boolean {
+        if (appState.value != AppState.CALLING) return false
+        if (callStarted) lastEmergencyCallAt = now
+        appState.value = AppState.MONITORING
+        statusText.value = if (callStarted) CALL_STARTED_STATUS else CALL_FAILED_STATUS
+        return true
+    }
+
+    /**
+     * True when a new alert should wait because the phone is still on a call
+     * that started within [EMERGENCY_CALL_HOLD_MS] of an emergency call FallGuard
+     * placed: a new countdown would end in a second call that interrupts the
+     * one with the emergency contact. Off a call, alerts work as normal.
+     */
+    fun holdAlertForEmergencyCall(inCall: Boolean, now: Long): Boolean {
+        val since = lastEmergencyCallAt
+        return inCall && since != 0L && now >= since && now - since < EMERGENCY_CALL_HOLD_MS
+    }
+
+    const val EMERGENCY_CALL_HOLD_MS = 30 * 60 * 1000L
+    const val CALL_STARTED_STATUS = "Emergency call started. Monitoring resumed."
+    const val CALL_FAILED_STATUS = "Could not place the emergency call. Call your contact yourself. Monitoring resumed."
 }
