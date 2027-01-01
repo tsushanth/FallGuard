@@ -10,7 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -109,6 +111,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onCancelAlert = { cancelAlert() },
                         onSimulateFall = { simulateFall() },
+                        onCallNow = { if (FallGuardState.beginManualCall()) dialEmergencyContact() },
                     )
                 }
             }
@@ -227,9 +230,12 @@ class MainActivity : ComponentActivity() {
         val service = FallGuardService.instance
         if (service != null) {
             service.resumeMonitoringAfterCall(callStarted)
-        } else if (FallGuardState.resumeMonitoringAfterCall(callStarted) && !monitoringPrefs.isPaused()) {
-            // The service was killed during the alert: bring monitoring back, as cancelAlert() does.
-            startMonitoringService()
+        } else {
+            val paused = monitoringPrefs.isPaused()
+            // Not paused means the service was killed: bring monitoring back, as cancelAlert() does.
+            if (FallGuardState.resumeMonitoringAfterCall(callStarted, monitoringPaused = paused) && !paused) {
+                startMonitoringService()
+            }
         }
     }
 }
@@ -248,11 +254,13 @@ private fun FallGuardScreen(
     onSaveContact: (String) -> Boolean,
     onCancelAlert: () -> Unit,
     onSimulateFall: () -> Unit,
+    onCallNow: () -> Unit,
 ) {
     var contactInput by remember { mutableStateOf(activeContact) }
     var contactError by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        // Scrolls so the call button does not push the settings off small screens.
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -264,6 +272,8 @@ private fun FallGuardScreen(
         if (state == AppState.ALERT_COUNTDOWN) {
             Button(onClick = onCancelAlert) { Text("I'm OK — Cancel") }
         } else {
+            CallForHelpButton(activeContact, onCallNow)
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Fall monitoring on", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.width(12.dp))
@@ -304,6 +314,39 @@ private fun FallGuardScreen(
             "A longer delay gives you more time to cancel, but slows help in a real fall.",
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Calls only after the dialog is confirmed. Leaves the screen, dialog included, when an alert countdown starts. */
+@Composable
+private fun CallForHelpButton(activeContact: String, onCallNow: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    val urgentColors = ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.error,
+        contentColor = MaterialTheme.colorScheme.onError,
+    )
+    val largeButton = Modifier.fillMaxWidth().heightIn(min = 64.dp)
+    Button(onClick = { confirming = true }, modifier = largeButton, colors = urgentColors) {
+        Text("Call for help now", style = MaterialTheme.typography.titleLarge)
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Call for help?") },
+            text = { Text("This will call $activeContact.", style = MaterialTheme.typography.titleLarge) },
+            confirmButton = {
+                Button(
+                    onClick = { confirming = false; onCallNow() },
+                    modifier = largeButton,
+                    colors = urgentColors,
+                ) { Text("Call", style = MaterialTheme.typography.titleLarge) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirming = false }, modifier = largeButton) {
+                    Text("Cancel", style = MaterialTheme.typography.titleLarge)
+                }
+            },
         )
     }
 }
