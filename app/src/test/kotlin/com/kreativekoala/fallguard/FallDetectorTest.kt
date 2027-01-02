@@ -32,6 +32,15 @@ class FallDetectorTest {
         assertEquals(listOf(FallEvent.FalsePositiveRejected), run(4000) { fall(it, movingUntilMs = 4000) })
     }
 
+    /** Impact at 300 ms + 700 ms settle: the stillness window opens at 1000 ms. */
+    @Test fun movementEndingJustBeforeSettleEnds_isConfirmed() {
+        assertEquals(listOf(FallEvent.FallConfirmed), run(4000) { fall(it, movingUntilMs = 980) })
+    }
+
+    @Test fun movementContinuingJustPastSettle_isRejected() {
+        assertEquals(listOf(FallEvent.FalsePositiveRejected), run(4000) { fall(it, movingUntilMs = 1100) })
+    }
+
     @Test fun freeFallWithoutImpact_returnsNoEvent() {
         assertEquals(emptyList<FallEvent>(), run(4000) { if (it < 300) 1.0 else rest })
     }

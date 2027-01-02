@@ -4,8 +4,13 @@ import kotlin.math.sqrt
 
 /**
  * Pure, sensor-agnostic fall classifier: free-fall dip followed by an impact spike
- * within a short window, then (after a settle period) a stillness check to reject drops of the
- * phone itself (which don't stay still) vs a body fall (which usually does).
+ * within a short window, then a stillness check to tell a body fall (which usually stays still)
+ * from a phone that keeps moving (picked up, carried, tumbling).
+ *
+ * The first [settleMs] after the impact are skipped, so the bounce of a real fall does not
+ * reject it. Trade-off: a dropped phone that bounces and then lies still on the floor is now
+ * usually confirmed as a fall; the user can still cancel during the countdown. Missing a real
+ * fall is the worse error for this app. Validate [settleMs] against real drop and fall traces.
  *
  * Feed it accelerometer magnitude samples in chronological order via [onSample].
  */
@@ -61,9 +66,8 @@ class FallDetector(
                 stillnessSamples.add(magnitude)
                 if (elapsed > stillnessWindowMs) {
                     val avg = stillnessSamples.average()
-                    // all {} is true for an empty list, so never confirm a fall without samples.
-                    val isStill = stillnessSamples.isNotEmpty() &&
-                        stillnessSamples.all { kotlin.math.abs(it - avg) < stillnessThreshold }
+                    // Never empty here: the settled sample that opened this state was added first.
+                    val isStill = stillnessSamples.all { kotlin.math.abs(it - avg) < stillnessThreshold }
                     state = State.WATCHING
                     return if (isStill) FallEvent.FallConfirmed else FallEvent.FalsePositiveRejected
                 }
