@@ -40,8 +40,10 @@ class MainActivity : ComponentActivity() {
     // detection path). POST_NOTIFICATIONS is required on API 33+ for the
     // foreground-service notification to actually show.
     private val requestPermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-            FallGuardState.audioPermissionGranted = granted[Manifest.permission.RECORD_AUDIO] == true
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Ask the system: the result only lists permissions that were still missing, not a mic allowed earlier.
+            FallGuardState.audioPermissionGranted =
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (!monitoringPrefs.isPaused()) startMonitoringService()
         }
 
