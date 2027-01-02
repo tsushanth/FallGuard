@@ -74,4 +74,36 @@ class FallGuardStateTest {
         FallGuardState.resumeMonitoringAfterCall(callStarted = false, now = 5_000L)
         assertFalse(FallGuardState.holdAlertForEmergencyCall(inCall = true, now = 6_000L))
     }
+
+    @Test
+    fun manualCallHoldsNewAlertsWhileOnTheCall() {
+        assertTrue(FallGuardState.beginManualCall())
+        assertEquals(AppState.CALLING, FallGuardState.appState.value)
+        assertTrue(FallGuardState.resumeMonitoringAfterCall(callStarted = true, now = 10_000L))
+        assertEquals(AppState.MONITORING, FallGuardState.appState.value)
+        assertTrue(FallGuardState.holdAlertForEmergencyCall(inCall = true, now = 20_000L))
+    }
+
+    @Test
+    fun manualCallDoesNotReplaceACountdown() {
+        FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
+        assertFalse(FallGuardState.beginManualCall())
+        assertEquals(AppState.ALERT_COUNTDOWN, FallGuardState.appState.value)
+    }
+
+    @Test
+    fun manualCallStillWorksWhenAnAlertCallNeverOpened() {
+        FallGuardState.appState.value = AppState.CALLING
+        assertTrue(FallGuardState.beginManualCall())
+    }
+
+    @Test
+    fun manualCallWhilePausedDoesNotClaimMonitoringResumed() {
+        for (started in listOf(true, false)) {
+            FallGuardState.beginManualCall()
+            FallGuardState.resumeMonitoringAfterCall(callStarted = started, monitoringPaused = true)
+            assertEquals(AppState.MONITORING, FallGuardState.appState.value)
+            assertTrue(FallGuardState.statusText.value.endsWith("Fall monitoring is still paused."))
+        }
+    }
 }
