@@ -12,6 +12,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -65,14 +66,37 @@ class FallGuardService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification("Monitoring for falls")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (t: Exception) {
+            // Monitoring cannot run without the foreground service: report it and tell the user.
+            FailureReporter.failure("Start monitoring service", t)
+            FallGuardState.statusText.value = "Could not start fall monitoring. Reopen FallGuard to try again."
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        accelerometer?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        // Respect the user's pause even if the system restarts this sticky
+        // service. startForeground() is called first so a pending
+        // startForegroundService() request is still satisfied; stopSelf()
+        // then removes the notification.
+        if (MonitoringPrefs(this).isPaused()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val sensor = accelerometer
+        if (sensor == null) {
+            FailureReporter.failure("Motion sensor", message = "No accelerometer on this device")
+            // The screen said "Monitoring (motion + sound)" while motion could never fire: say what is really on.
+            FallGuardState.statusText.value = "This phone has no motion sensor, so falls can't be detected by movement. Only loud-sound detection is on."
+        } else if (!sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) {
+            FailureReporter.failure("Motion sensor", message = "Accelerometer listener registration failed")
+            FallGuardState.statusText.value = "Couldn't start motion detection. Turn monitoring off and on to try again."
         }
         if (FallGuardState.audioPermissionGranted) {
             startAudioMonitoring()
@@ -117,16 +141,35 @@ class FallGuardService : Service(), SensorEventListener {
             val minBufSize = AudioRecord.getMinBufferSize(
                 sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
             )
-            if (minBufSize <= 0) return@launch
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC, sampleRate,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufSize,
-            )
+            if (minBufSize <= 0) {
+                FailureReporter.failure("Sound monitoring", message = "AudioRecord min buffer size error: $minBufSize")
+                return@launch
+            }
+            val recorder = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC, sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufSize,
+                )
+            } catch (t: Exception) {
+                FailureReporter.failure("Sound monitoring", t)
+                return@launch
+            }
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                // Previously startRecording() threw here and stop() in finally threw again, crashing the app.
+                FailureReporter.failure("Sound monitoring", message = "AudioRecord not initialized")
+                recorder.release()
+                return@launch
+            }
             val buffer = ShortArray(minBufSize)
             var loudSince = 0L
 
             try {
-                recorder.startRecording()
+                try {
+                    recorder.startRecording()
+                } catch (t: Exception) {
+                    FailureReporter.failure("Sound monitoring", t)
+                    return@launch
+                }
                 while (serviceJob.isActive) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read <= 0) continue
@@ -150,26 +193,40 @@ class FallGuardService : Service(), SensorEventListener {
                     }
                 }
             } finally {
-                recorder.stop()
+                try { recorder.stop() } catch (_: IllegalStateException) {}
                 recorder.release()
             }
         }
     }
 
-    fun simulateFall() = triggerAlert("Simulated fall (demo)")
+    // Test run of the alert flow: same countdown, but never places a call.
+    fun simulateFall() = triggerAlert("Test alert (no call will be made)", dryRun = true)
 
-    private fun triggerAlert(reason: String) {
+    // dryRun is a per-call parameter (not shared state) so a real detection
+    // after a test still goes through to the call.
+    private fun triggerAlert(reason: String, dryRun: Boolean = false) {
         if (FallGuardState.appState.value != AppState.MONITORING) return
+        // Still on the emergency call FallGuard just placed: do not start a countdown that would call again over it.
+        if (!dryRun && FallGuardState.holdAlertForEmergencyCall(isInCall(), System.currentTimeMillis())) return
+        // Read at alert time so a newly saved length applies without a restart.
+        val seconds = CountdownStore(this).seconds()
         FallGuardState.appState.value = AppState.ALERT_COUNTDOWN
-        FallGuardState.statusText.value = "$reason. Calling emergency contact in 15s unless cancelled."
+        FallGuardState.statusText.value = "$reason. Calling emergency contact in ${seconds}s unless cancelled."
         updateNotification("$reason — calling soon unless cancelled")
 
-        countdownTimer = object : CountDownTimer(15_000, 1000) {
+        countdownTimer = object : CountDownTimer(seconds * 1000L, 1000) {
             override fun onTick(msLeft: Long) {
                 FallGuardState.statusText.value = "$reason. Calling in ${msLeft / 1000}s — tap Cancel if you're OK"
             }
 
             override fun onFinish() {
+                if (dryRun) {
+                    FallGuardState.appState.value = AppState.MONITORING
+                    FallGuardState.statusText.value =
+                        "Test complete: in a real fall FallGuard would now call your emergency contact. No call was made."
+                    updateNotification("Monitoring for falls")
+                    return
+                }
                 FallGuardState.appState.value = AppState.CALLING
                 FallGuardState.statusText.value = "Calling emergency contact"
                 updateNotification("Calling emergency contact")
@@ -188,6 +245,20 @@ class FallGuardService : Service(), SensorEventListener {
         FallGuardState.statusText.value = "Alert cancelled by user. Monitoring resumed."
         detector.reset()
         updateNotification("Monitoring for falls")
+    }
+
+    // Called by MainActivity right after it hands off the call intent.
+    fun resumeMonitoringAfterCall(callStarted: Boolean) {
+        if (!FallGuardState.resumeMonitoringAfterCall(callStarted)) return
+        detector.reset()
+        updateNotification("Monitoring for falls")
+    }
+
+    private fun isInCall(): Boolean = try {
+        val mode = (getSystemService(AUDIO_SERVICE) as AudioManager).mode
+        mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+    } catch (t: Exception) {
+        false
     }
 
     private fun createNotificationChannel() {
